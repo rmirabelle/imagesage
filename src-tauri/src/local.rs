@@ -533,12 +533,23 @@ pub struct LocalClip {
 #[derive(Default)]
 struct ServerLog(VecDeque<String>);
 
+/**
+ * True while a request with no window loads the model. Each line that the
+ * engine writes then goes to the program that started Image Sage, so that
+ * program can record why a load failed or never ended. It is false again
+ * before the engine gets the prompt, so no line can hold the prompt.
+ */
+static ECHO_ENGINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl ServerLog {
     fn record(&mut self, line: &str) {
         let line = line.trim_end_matches("\u{1b}[K").trim();
         /* Progress bars redraw one line many times; they explain nothing. */
         if line.is_empty() || line.starts_with('|') {
             return;
+        }
+        if ECHO_ENGINE.load(std::sync::atomic::Ordering::SeqCst) {
+            tell(json!({ "event": "engine", "line": line }));
         }
         if self.0.len() == LOG_LINES {
             self.0.pop_front();
@@ -1747,7 +1758,11 @@ async fn make_plan_images(plan: &FilePlan, dir: &Path, config: &LocalConfig, eng
     use base64::{engine::general_purpose::STANDARD, Engine as _};
 
     tell(json!({ "event": "loading" }));
-    let session = start_session(dir, config, engine, None, plan.model).await?;
+    ECHO_ENGINE.store(true, std::sync::atomic::Ordering::SeqCst);
+    let session = start_session(dir, config, engine, None, plan.model).await;
+    ECHO_ENGINE.store(false, std::sync::atomic::Ordering::SeqCst);
+    let session = session?;
+    tell(json!({ "event": "ready" }));
     let files = config.model(plan.model);
     /* The time in the names keeps the files of two requests apart. */
     let stamp = std::time::SystemTime::now()

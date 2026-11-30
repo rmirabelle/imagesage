@@ -33,12 +33,18 @@ program that starts Image Sage must give it a pipe for standard output.
 
 ```
 {"event":"loading"}
+{"event":"engine","line":"[INFO ] loading the diffusion model"}
+{"event":"ready"}
 {"event":"progress","image":1,"count":2,"step":5,"steps":30}
 {"event":"image","image":1,"count":2,"path":"D:\\Out\\imagesage-1794330000-1.png","seed":1234567}
 {"event":"done","paths":["D:\\Out\\imagesage-1794330000-1.png","D:\\Out\\imagesage-1794330000-2.png"]}
 ```
 
-Each `image` line has the seed of that image (0.19.0 and later). A failure
+While the model loads, each line that the engine writes comes as an `engine`
+line, and `ready` comes when the model is loaded (both after 0.19.0). The
+engine lines stop before the engine gets the prompt, so they never hold it.
+A caller that stops a silent Image Sage must not count an `engine` line as
+progress. Each `image` line has the seed of that image (0.19.0 and later). A failure
 ends with `{"event":"error","message":"..."}`. The exit code is 0
 when every image was made, and 1 after an error.
 
