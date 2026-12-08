@@ -113,7 +113,8 @@ of its own, so that it applies only where you want it.
 <img align="right" width="360" src="public/help/settings-local-engine.png" alt="The Engine group of the Local settings">
 
 With an NVIDIA graphics card, Image Sage runs models on your own computer, free and offline. **Chroma1-HD**
-creates new images. **Qwen-Image-2.1** creates new images and edits a layer. Image Sage installs the engine,
+creates new images. **Qwen-Image-2.1** creates new images and edits a layer. **Z-Image-Turbo** creates new
+images in a few steps. Image Sage installs the engine,
 and reads the model files that you already have, for example from ComfyUI.
 
 <br clear="both">

@@ -1,8 +1,9 @@
 /**
- * Size rules for images from the local engine (Chroma1-HD and Qwen-Image-2.1).
- * Both work best near one megapixel: the engine makes the image at a size of
- * the same shape within these limits, and Image Sage scales it to the canvas.
- * Qwen-Image-2.1 needs sides that are multiples of 32; Chroma takes those too.
+ * Size rules for images from the local engine (Chroma1-HD, Qwen-Image-2.1
+ * and Z-Image-Turbo). They work best near one megapixel: the engine makes the
+ * image at a size of the same shape within these limits, and Image Sage
+ * scales it to the canvas. Qwen-Image-2.1 needs sides that are multiples of
+ * 32; the other models take those too.
  */
 export const LOCAL_SIZE_MULTIPLE = 32;
 export const LOCAL_MIN_PIXELS = 768 * 768;

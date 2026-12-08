@@ -23,7 +23,7 @@ A JSON file. Only `prompt` and `outputFolder` are necessary.
 | `count` | How many images, 1 to 50. | 1 |
 | `size` | Width and height, each a multiple of 16 from 256 to 4096. | `1024x1024` |
 | `quality` | `low`, `medium`, or `high`. It sets the sampling steps. | `medium` |
-| `model` | `chroma1-hd` or `qwen-image-2.1`. | `chroma1-hd` |
+| `model` | `chroma1-hd`, `qwen-image-2.1`, or `z-image-turbo`. An Image Sage version that does not know a model refuses the request. | `chroma1-hd` |
 | `seed` | The seed of image 1, from 0 to 2147483647. Image 2 uses the next seed, and so on. The same seed, prompt, size, quality, and model make the same image again. Image Sage 0.19.0 and later; an older version ignores it. | A new random seed for each image |
 
 ## The answer

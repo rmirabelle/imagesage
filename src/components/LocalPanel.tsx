@@ -50,8 +50,12 @@ const VIDEO_FILE_LABELS: { key: FileKey; label: string }[] = [
   { key: "vae", label: "VAE" }
 ];
 
-/** Each local model: its short name, what Image Sage uses it for, example file names, and the scheduler its makers use. */
-const MODEL_INFO: Record<string, { name: string; use: string; files: Partial<Record<FileKey, string>>; scheduler: string }> = {
+/**
+ * Each local model: its short name, what Image Sage uses it for, example file
+ * names, and the scheduler its makers use. `noNegative` marks a model that
+ * runs without guidance, so the engine ignores a negative prompt.
+ */
+const MODEL_INFO: Record<string, { name: string; use: string; files: Partial<Record<FileKey, string>>; scheduler: string; noNegative?: boolean }> = {
   "chroma1-hd": {
     name: "Chroma1-HD",
     use: "New images from a prompt",
@@ -63,6 +67,13 @@ const MODEL_INFO: Record<string, { name: string; use: string; files: Partial<Rec
     use: "New images, and Regenerate edits of a layer",
     files: { diffusionModel: "NoctQ_V4_int8_convrot.safetensors", textEncoder: "qwen3vl_8b_int8_convrot.safetensors", vae: "qwen_image_2.1_vae_bf16.safetensors" },
     scheduler: "simple"
+  },
+  "z-image-turbo": {
+    name: "Z-Image-Turbo",
+    use: "Fast new images from a prompt",
+    files: { diffusionModel: "z_image_turbo_bf16.safetensors", textEncoder: "qwen_3_4b.safetensors", vae: "ae.safetensors" },
+    scheduler: "simple",
+    noNegative: true
   },
   "wan-2.2-i2v": {
     name: "Wan 2.2 image-to-video",
@@ -302,7 +313,7 @@ function ModelSection({
           </div>
         </div>
       )}
-      <div className="form-row form-row-top">
+      {!info.noNegative && <div className="form-row form-row-top">
         <label className="form-row-label" htmlFor={id("negative")}>Negative prompt</label>
         <div className="local-negative">
           <textarea
@@ -318,7 +329,7 @@ function ModelSection({
             <button className="settings-link" onClick={() => onPatch({ negativePrompt: status.defaultNegativePrompts[model] ?? "" }, true)}>Use the default</button>
           )}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -462,7 +473,8 @@ export function LocalPanel({
       })}
 
       <small className="settings-help">
-        A negative prompt lists what a model should avoid, such as blur and extra fingers. A prompt start goes before
+        A negative prompt lists what a model should avoid, such as blur and extra fingers; Z-Image-Turbo does not use
+        one. A prompt start goes before
         every new image's prompt; "A photo." makes Chroma1-HD draw photos unless the prompt asks for another style. A
         LoRA is a small add-on file made for one model that changes its style or motion. Wan 2.2 LoRAs often come as a
         pair, one file for the low-noise model and one for the high-noise model. Load to check loads a model into the

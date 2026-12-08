@@ -29,15 +29,18 @@ export const IMAGE_MODELS: ImageModel[] = [
 /**
  * Models that the optional local engine runs. Chroma creates new images from
  * a prompt only; Qwen-Image-2.1 (or a merge of it, such as Noct Q) also edits.
+ * Z-Image-Turbo creates new images only, in a few steps.
  */
 export const LOCAL_MODELS: ImageModel[] = [
   { id: "chroma1-hd", label: "Chroma1-HD (local)", note: "Free, on this computer; new images only", qualities: ["low", "medium", "high"], local: true },
-  { id: "qwen-image-2.1", label: "Qwen-Image-2.1 (local)", note: "Free, on this computer; new images and edits", qualities: ["low", "medium", "high"], local: true, edits: true }
+  { id: "qwen-image-2.1", label: "Qwen-Image-2.1 (local)", note: "Free, on this computer; new images and edits", qualities: ["low", "medium", "high"], local: true, edits: true },
+  { id: "z-image-turbo", label: "Z-Image-Turbo (local)", note: "Free, on this computer; fast new images only", qualities: ["low", "medium", "high"], local: true }
 ];
 /** Sampling steps for each local model and quality (the Rust side uses the same values). */
 export const LOCAL_STEPS: Record<string, Record<string, number>> = {
   "chroma1-hd": { low: 20, medium: 30, high: 40 },
-  "qwen-image-2.1": { low: 16, medium: 25, high: 35 }
+  "qwen-image-2.1": { low: 16, medium: 25, high: 35 },
+  "z-image-turbo": { low: 6, medium: 8, high: 12 }
 };
 
 /** Wan 2.2 image-to-video: a clip that starts from a layer's picture. */

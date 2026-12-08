@@ -6083,7 +6083,7 @@ export function Editor({
               data-help={layerEdit
                 ? `Edit ${regenName} with this prompt on this computer (Ctrl+Shift+Enter). The result is a new layer; ${regenName} stays as it is.`
                 : localChosen
-                ? "Chroma1-HD only adds new layers. Choose GPT Image or Qwen-Image-2.1 to regenerate a layer."
+                ? "This model only adds new layers. Choose GPT Image or Qwen-Image-2.1 to regenerate a layer."
                 : regenStep
                 ? `Regenerate ${regenName} with this prompt (Ctrl+Shift+Enter). The result replaces the layer and keeps its name; its mask and adjustments are removed. The old layer comes back if it fails or you cancel.`
                 : `Select a layer made by AI to regenerate it. ${lastStep ? `${regenName} was not made by AI.` : ""}`}

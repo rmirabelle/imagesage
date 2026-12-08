@@ -37,7 +37,8 @@
   see `docs/RELEASING.md`.
 - The optional local engine (`src-tauri/src/local.rs`) runs local models
   through stable-diffusion.cpp's `sd-server.exe`: Chroma1-HD for new images
-  only, and Qwen-Image-2.1 (or a merge such as Noct Q) for new images and,
+  only, Z-Image-Turbo for fast new images only (guidance 1, so no negative
+  prompt), and Qwen-Image-2.1 (or a merge such as Noct Q) for new images and,
   through Regenerate, edits of the selected layer into a new layer. It reads the user's own
   model files in place; see `docs/RELEASING.md`.
 - Video is not a layer type. Edit → Animate Layer sends the selected layer to

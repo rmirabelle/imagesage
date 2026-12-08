@@ -55,13 +55,20 @@ export function LocalModels() {
         remains. This applies to any layer, including an imported image.
       </p>
       <p>
+        <b>Z-Image-Turbo</b> creates new images from a prompt in a few steps, so it is the fastest of the
+        image models. Like Chroma1-HD, it does not see the existing image. It runs without guidance, so it
+        has no negative prompt. Its text encoder is Qwen3 4B, and its VAE is the FLUX VAE that Chroma1-HD
+        uses. A Z-Image GGUF file made for ComfyUI can store one of its tensors in a changed shape; the
+        engine refuses such a file. Use the safetensors file, or a GGUF file made for stable-diffusion.cpp.
+      </p>
+      <p>
         <b>Wan 2.2</b> produces short video clips. See <i>Animate a layer</i>.
       </p>
 
       <h2>Quality and size</h2>
       <p>
         For a local model, the quality list in the prompt bar sets the number of steps: 20, 30, or 40 for
-        Chroma1-HD, and 16, 25, or 35 for Qwen-Image-2.1.
+        Chroma1-HD, 16, 25, or 35 for Qwen-Image-2.1, and 6, 8, or 12 for Z-Image-Turbo.
       </p>
       <p>
         A local model renders at about one megapixel, in the proportions of the image, and Image Sage scales
@@ -113,7 +120,8 @@ export function LocalModels() {
       <p>
         Each image model has a <b>Sampler</b> and a <b>Scheduler</b>, with the recommended scheduler marked.
         An optional <b>LoRA</b> file applies a style at an adjustable strength. <b>Prompt start</b> is placed
-        before the prompt of each new image, and <b>Negative prompt</b> lists what to avoid.
+        before the prompt of each new image, and <b>Negative prompt</b> lists what to avoid. Z-Image-Turbo
+        has no negative prompt.
       </p>
       <Tip>
         Changes are saved at once and apply to the next image or video.
