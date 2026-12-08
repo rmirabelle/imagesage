@@ -1,15 +1,19 @@
 import { CheckCircle, Cpu, FolderOpen, SpinnerGap, WarningCircle } from "@phosphor-icons/react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CANCELLED_MESSAGE,
+  DEFAULT_LORA_STRENGTH,
   LOCAL_SETTINGS_MODELS,
   cancelAiRequest,
+  clampLoraStrength,
   downloadLocalEngine,
   findLocalModels,
   isVideoModel,
   loadLocalModel,
   localModelReady,
+  loraBaseLabel,
+  loraName,
   localStatus,
   saveLocalConfig,
   type LocalConfig,
@@ -25,15 +29,6 @@ type CheckState =
 
 /** Runs one task of a section (the engine, or one model) and shows its progress and result in that section. */
 type RunTask = (owner: string, label: string, action: (requestId: string, onPercent: (percent: number | null) => void) => Promise<string>) => Promise<void>;
-
-type LoraKey = "lora" | "highNoiseLora";
-/** A LoRA row and its strength row. Wan 2.2 takes one LoRA for each of its two diffusion models. */
-type LoraSlot = { key: LoraKey; strength: "loraStrength" | "highNoiseLoraStrength"; label: string; strengthLabel: string };
-const IMAGE_LORAS: LoraSlot[] = [{ key: "lora", strength: "loraStrength", label: "LoRA", strengthLabel: "LoRA strength" }];
-const VIDEO_LORAS: LoraSlot[] = [
-  { key: "lora", strength: "loraStrength", label: "Low-noise LoRA", strengthLabel: "Strength" },
-  { key: "highNoiseLora", strength: "highNoiseLoraStrength", label: "High-noise LoRA", strengthLabel: "Strength" }
-];
 
 type FileKey = "diffusionModel" | "highNoiseModel" | "textEncoder" | "vae";
 
@@ -99,7 +94,7 @@ const MODEL_INFO: Record<string, { name: string; use: string; files: Partial<Rec
   }
 };
 
-const EMPTY_FILES: LocalModelConfig = { diffusionModel: "", highNoiseModel: "", textEncoder: "", vae: "", negativePrompt: "", promptPrefix: "", sampler: "euler", scheduler: "beta", lora: "", loraStrength: 0.75, highNoiseLora: "", highNoiseLoraStrength: 1 };
+const EMPTY_FILES: LocalModelConfig = { loras: [], chosenLoras: [], diffusionModel: "", highNoiseModel: "", textEncoder: "", vae: "", negativePrompt: "", promptPrefix: "", sampler: "euler", scheduler: "beta", lora: "", loraStrength: 0.75, highNoiseLora: "", highNoiseLoraStrength: 1 };
 const EMPTY_CONFIG: LocalConfig = { idleMinutes: 10, models: {} };
 const IDLE: CheckState = { kind: "idle" };
 /** The owner name of the engine's own tasks; the other owners are local model ids. */
@@ -123,6 +118,7 @@ const SCHEDULERS: { id: string; label: string }[] = [
   { id: "exponential", label: "Exponential" }
 ];
 const MODEL_FILTERS = [{ name: "Model files", extensions: ["safetensors", "gguf", "sft"] }];
+const LORA_FILTERS = [{ name: "LoRA files", extensions: ["safetensors", "gguf"] }];
 
 const formatGb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
@@ -172,16 +168,27 @@ function ModelSection({
   const info = MODEL_INFO[model];
   const video = isVideoModel(model);
   const fileLabels = video ? VIDEO_FILE_LABELS : IMAGE_FILE_LABELS;
-  const loraSlots = video ? VIDEO_LORAS : IMAGE_LORAS;
+  const library = files.loras ?? [];
   const installed = Boolean(status?.engineInstalled);
   const missing = status?.missing[model] ?? [];
   const ready = localModelReady(status, model);
   const loaded = status?.running === model;
   const id = (name: string) => `local-${model}-${name}`;
 
-  const browse = async (key: FileKey | LoraKey) => {
+  const browse = async (key: FileKey) => {
     const picked = await open({ multiple: false, directory: false, filters: MODEL_FILTERS, defaultPath: files[key] || undefined });
     if (typeof picked === "string") onPatch({ [key]: picked }, true);
+  };
+
+  /** Adds LoRA files to the library, each at the usual starting strength; a file already there stays as it is. */
+  const addLoras = async () => {
+    const last = library[library.length - 1]?.file;
+    const picked = await open({ multiple: true, directory: false, filters: LORA_FILTERS, title: `Choose LoRA files for ${info.name}`, defaultPath: last || undefined });
+    const added = (Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [])
+      .filter((file, index, all) => all.indexOf(file) === index && !library.some((lora) => lora.file === file));
+    /** A Wan 2.2 LoRA pair names its two files "high" and "low"; the row can change the model afterward. */
+    const forHighNoise = (file: string) => video && /high/i.test(loraName(file)) && !/low/i.test(loraName(file));
+    if (added.length) onPatch({ loras: [...library, ...added.map((file) => ({ file, strength: video ? 1 : DEFAULT_LORA_STRENGTH, ...(forHighNoise(file) ? { highNoise: true } : {}) }))] }, true);
   };
 
   const findInFolder = async () => {
@@ -198,8 +205,7 @@ function ModelSection({
   const load = () => run(model, `Loading ${info.name}…`, (requestId) => loadLocalModel(requestId, model, () => {}));
 
   return (
-    <div className="settings-group local-files">
-      <div className="settings-group-title">{info.name}</div>
+    <div className="settings-group local-files local-tab-panel" role="tabpanel" id={`local-panel-${model}`} aria-labelledby={`local-tab-${model}`}>
       <div className="settings-key-status">
         <i className={ready ? "connected" : ""} aria-hidden="true" />
         <span>{!installed ? "Engine not installed" : ready ? (loaded ? "Ready · loaded" : "Ready") : "Files not set"} · {info.use}</span>
@@ -230,7 +236,7 @@ function ModelSection({
           <button className="button secondary" disabled={busy || !ready} onClick={() => void load()}>Load to check</button>
         </div>
       </div>
-      {missing.length > 0 && files.diffusionModel + files.highNoiseModel + files.textEncoder + files.vae + files.lora + files.highNoiseLora !== "" && (
+      {missing.length > 0 && files.diffusionModel + files.highNoiseModel + files.textEncoder + files.vae + files.lora + files.highNoiseLora + library.map((lora) => lora.file).join("") !== "" && (
         <div className="settings-check error" role="status">
           <WarningCircle size={16} weight="fill" />
           <span>Not found: {missing.join(", ")}.</span>
@@ -253,47 +259,46 @@ function ModelSection({
           </select>
         </div>
       </>)}
-      {loraSlots.map((slot) => (
-        <Fragment key={slot.key}>
-          <div className="form-row">
-            <label className="form-row-label" htmlFor={id(slot.key)}>{slot.label}</label>
-            <div className="settings-key-row">
-              <input
-                id={id(slot.key)}
-                className="settings-input"
-                spellCheck={false}
-                placeholder={video ? "None (optional)" : "None (optional style file)"}
-                value={files[slot.key]}
-                onChange={(event) => onPatch({ [slot.key]: event.target.value }, false)}
-                onBlur={onCommit}
-              />
-              <button className="button secondary" disabled={busy} onClick={() => void browse(slot.key)}>Browse…</button>
-              {files[slot.key] && (
-                <button className="button secondary" disabled={busy} onClick={() => onPatch({ [slot.key]: "" }, true)}>Clear</button>
-              )}
-            </div>
-          </div>
-          {files[slot.key] && (
-            <div className="form-row">
-              <label className="form-row-label" htmlFor={id(`${slot.key}-strength`)}>{slot.strengthLabel}</label>
-              <div className="local-idle">
+      {(
+        <div className="form-row form-row-top">
+          <span className="form-row-label">LoRAs</span>
+          <div className="local-loras">
+            {library.map((lora) => (
+              <div key={lora.file} className="local-lora">
+                <div className="local-lora-name" title={lora.file}>
+                  <span>{loraName(lora.file)}</span>
+                  {status && <small>{loraBaseLabel(status.loraBaseModels[lora.file])}</small>}
+                </div>
+                {video && (
+                  <select
+                    aria-label={`Model that ${loraName(lora.file)} is for`}
+                    title="Which of the two Wan 2.2 models the LoRA is for"
+                    value={lora.highNoise ? "high" : "low"}
+                    onChange={(event) => onPatch({ loras: library.map((item) => item.file === lora.file ? { file: item.file, strength: item.strength, ...(event.target.value === "high" ? { highNoise: true } : {}) } : item) }, true)}
+                  >
+                    <option value="low">Low-noise model</option>
+                    <option value="high">High-noise model</option>
+                  </select>
+                )}
                 <input
-                  id={id(`${slot.key}-strength`)}
                   className="settings-input"
                   type="number"
                   min={0}
                   max={2}
                   step={0.05}
-                  value={files[slot.strength]}
-                  onChange={(event) => onPatch({ [slot.strength]: Math.max(0, Math.min(2, Number(event.target.value) || 0)) }, false)}
+                  aria-label={`Starting strength of ${loraName(lora.file)}`}
+                  title="Starting strength: 1 is full strength"
+                  value={lora.strength}
+                  onChange={(event) => onPatch({ loras: library.map((item) => item.file === lora.file ? { ...item, strength: clampLoraStrength(Number(event.target.value)) } : item) }, false)}
                   onBlur={onCommit}
                 />
-                <span>1 is full strength; 0 turns it off</span>
+                <button className="button secondary" disabled={busy} onClick={() => onPatch({ loras: library.filter((item) => item.file !== lora.file) }, true)}>Remove</button>
               </div>
-            </div>
-          )}
-        </Fragment>
-      ))}
+            ))}
+            <button className="button secondary" disabled={busy} onClick={() => void addLoras()}>Add LoRAs…</button>
+          </div>
+        </div>
+      )}
       {!video && (
         <div className="form-row">
           <label className="form-row-label" htmlFor={id("prefix")}>Prompt start</label>
@@ -334,8 +339,11 @@ function ModelSection({
   );
 }
 
+/** The model tab that was open last, so the panel opens on it again. */
+let lastTab = "";
+
 /**
- * Settings for the optional local engine: its download, and one section for
+ * Settings for the optional local engine: its download, and one tab for
  * each local model with its files, its settings, and a load test. Image Sage
  * loads the model that a job needs; the user does not switch models here.
  */
@@ -356,14 +364,18 @@ export function LocalPanel({
   const setCheck = (owner: string, next: CheckState | ((current: CheckState) => CheckState)) =>
     setChecks((current) => ({ ...current, [owner]: typeof next === "function" ? next(current[owner] ?? IDLE) : next }));
 
+  /**
+   * Reads the saved settings each time the panel opens: the prompt bar and
+   * the video window save their LoRA choice to the same file, and a save from
+   * here must not put an older choice back.
+   */
   useEffect(() => {
-    if (status) return;
     localStatus().then((loaded) => {
       onStatusChange(loaded);
       setConfig(loaded.config);
       saved.current = JSON.stringify(loaded.config);
     }).catch(() => {});
-  }, [status, onStatusChange]);
+  }, [onStatusChange]);
 
   const save = async (next: LocalConfig, owner = ENGINE) => {
     setConfig(next);
@@ -406,13 +418,36 @@ export function LocalPanel({
   const installed = Boolean(status?.engineInstalled);
   const runningName = status?.running ? MODEL_INFO[status.running]?.name : undefined;
 
+  const [tab, setTab] = useState(() => LOCAL_SETTINGS_MODELS.some(({ id }) => id === lastTab) ? lastTab : LOCAL_SETTINGS_MODELS[0].id);
+  const tabList = useRef<HTMLDivElement>(null);
+  const showTab = (model: string) => {
+    lastTab = model;
+    setTab(model);
+  };
+  /** The arrow keys, Home, and End move between the tabs, as in a standard tab strip. */
+  const onTabKey = (event: React.KeyboardEvent) => {
+    const ids = LOCAL_SETTINGS_MODELS.map(({ id }) => id);
+    const index = ids.indexOf(tab);
+    const next = event.key === "ArrowRight" ? (index + 1) % ids.length
+      : event.key === "ArrowLeft" ? (index + ids.length - 1) % ids.length
+      : event.key === "Home" ? 0
+      : event.key === "End" ? ids.length - 1
+      : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    showTab(ids[next]);
+    tabList.current?.querySelectorAll<HTMLButtonElement>("[role=tab]")[next]?.focus();
+  };
+  const tabFiles = config.models[tab] ?? EMPTY_FILES;
+  const withPatch = (patch: Partial<LocalModelConfig>): LocalConfig => ({ ...config, models: { ...config.models, [tab]: { ...tabFiles, ...patch } } });
+
   return (
     <>
       <div className="settings-pane-intro">
         <h3><Cpu size={22} /> Local</h3>
         <p>
-          Local models make images and short videos on this computer, free and offline. Each model below has its own
-          files and settings. Image Sage loads the model that a job needs: the model of the prompt for an image, and a
+          Local models make images and short videos on this computer, free and offline. Each model has its own tab
+          with its files and settings. Image Sage loads the model that a job needs: the model of the prompt for an image, and a
           Wan 2.2 model for Make Video. Only one model is loaded at a time. The models need an NVIDIA graphics card
           (24 GB or more of graphics memory works best) and the model's files, for example from ComfyUI.
         </p>
@@ -453,31 +488,48 @@ export function LocalPanel({
         <CheckLine check={checks[ENGINE] ?? IDLE} />
       </div>
 
-      {LOCAL_SETTINGS_MODELS.map(({ id: model }) => {
-        const files = config.models[model] ?? EMPTY_FILES;
-        const withPatch = (patch: Partial<LocalModelConfig>): LocalConfig => ({ ...config, models: { ...config.models, [model]: { ...files, ...patch } } });
-        return (
-          <ModelSection
-            key={model}
-            model={model}
-            files={files}
-            status={status}
-            check={checks[model] ?? IDLE}
-            busy={busy}
-            onPatch={(patch, commit) => commit ? void save(withPatch(patch), model) : setConfig(withPatch(patch))}
-            onCommit={() => void save(config, model)}
-            onMessage={(check) => setCheck(model, check)}
-            run={run}
-          />
-        );
-      })}
+      <div className="local-tabs-box">
+        <div className="local-tabs" role="tablist" aria-label="Local models" ref={tabList} onKeyDown={onTabKey}>
+          {LOCAL_SETTINGS_MODELS.map(({ id: model }) => (
+            <button
+              key={model}
+              id={`local-tab-${model}`}
+              className={`local-tab${model === tab ? " active" : ""}`}
+              role="tab"
+              aria-selected={model === tab}
+              aria-controls={`local-panel-${model}`}
+              tabIndex={model === tab ? 0 : -1}
+              onClick={() => showTab(model)}
+            >
+              {checks[model]?.kind === "working"
+                ? <SpinnerGap className="spin" size={12} />
+                : <i className={localModelReady(status, model) ? "connected" : ""} aria-hidden="true" />}
+              {MODEL_INFO[model].name}
+            </button>
+          ))}
+        </div>
+        <ModelSection
+          key={tab}
+          model={tab}
+          files={tabFiles}
+          status={status}
+          check={checks[tab] ?? IDLE}
+          busy={busy}
+          onPatch={(patch, commit) => commit ? void save(withPatch(patch), tab) : setConfig(withPatch(patch))}
+          onCommit={() => void save(config, tab)}
+          onMessage={(check) => setCheck(tab, check)}
+          run={run}
+        />
+      </div>
 
       <small className="settings-help">
         A negative prompt lists what a model should avoid, such as blur and extra fingers; Z-Image-Turbo does not use
         one. A prompt start goes before
         every new image's prompt; "A photo." makes Chroma1-HD draw photos unless the prompt asks for another style. A
-        LoRA is a small add-on file made for one model that changes its style or motion. Wan 2.2 LoRAs often come as a
-        pair, one file for the low-noise model and one for the high-noise model. Load to check loads a model into the
+        LoRA is a small add-on file made for one model that changes its style or motion. Each model has a list of
+        LoRAs, each with a starting strength. The list does not apply a LoRA by itself: LoRAs in the prompt bar, or in
+        the video window for Wan 2.2, sets which of them the next image or video uses, and how strongly. Wan 2.2 LoRAs
+        often come as a pair, one file for the low-noise model and one for the high-noise model. Load to check loads a model into the
         graphics memory, which takes up to a minute; the first image or video also loads it. The settings apply to the
         next image or video.
       </small>

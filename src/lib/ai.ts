@@ -218,8 +218,27 @@ export const jobCanCancel = (stage: AiStage | null, service: string) => service 
 
 export const cancelAiRequest = (requestId: string) => invoke<void>("ai_cancel", { requestId });
 
+/** A LoRA file with a strength: 1 is full strength. */
+export interface LocalLora {
+  file: string;
+  strength: number;
+  /** Wan 2.2 only: the LoRA is for the high-noise model; without it, for the low-noise model. */
+  highNoise?: boolean;
+}
+
+/** A LoRA's starting strength in the library: a little below full, as photo-style LoRAs suggest. */
+export const DEFAULT_LORA_STRENGTH = 0.75;
+export const clampLoraStrength = (value: number) => Math.max(0, Math.min(2, Number.isFinite(value) ? value : 0));
+/** What a LoRA row says about the model the LoRA was made for. */
+export const loraBaseLabel = (base: string | undefined) => base ? `Made for: ${base}` : "The file does not name its base model";
+export const loraName = (file: string) => (file.split(/[\\/]/).pop() ?? file).replace(/\.(safetensors|gguf|sft)$/i, "");
+
 /** One local model's files and image settings, as saved on this computer. */
 export interface LocalModelConfig {
+  /** The model's LoRA library: the files to choose from for an image or clip, each with its starting strength. */
+  loras: LocalLora[];
+  /** The library LoRAs that the next images or clips use, each at the strength chosen in the prompt bar or the video window. */
+  chosenLoras: LocalLora[];
   /** For Wan 2.2, the low-noise model. */
   diffusionModel: string;
   /** Wan 2.2 only: the high-noise model. */
@@ -234,7 +253,7 @@ export interface LocalModelConfig {
   sampler: string;
   /** The engine's scheduler name, such as "beta". */
   scheduler: string;
-  /** An optional LoRA file that changes the model's style; empty means none. */
+  /** The one LoRA of older settings; Image Sage moves it to `loras`. */
   lora: string;
   /** How strongly the LoRA applies: 1 is full strength, 0 turns it off. */
   loraStrength: number;
@@ -251,6 +270,8 @@ export interface LocalConfig {
 }
 
 export interface LocalStatus {
+  /** The base model that each LoRA file of the settings names in its own header, by file path. A file that names none is not here. */
+  loraBaseModels: Record<string, string>;
   engineInstalled: boolean;
   engineSizeBytes: number;
   config: LocalConfig;
@@ -272,6 +293,8 @@ export const readyLocalModels = (status: LocalStatus | null) =>
 export const localReady = (status: LocalStatus | null) => readyLocalModels(status).length > 0;
 
 export const localStatus = () => invoke<LocalStatus>("local_status");
+/** Saves which LoRAs of a model's library the next images or clips use; the other settings stay as saved. */
+export const chooseLocalLoras = (model: string, chosen: LocalLora[]) => invoke<void>("local_choose_loras", { model, chosen });
 export const saveLocalConfig = (config: LocalConfig) => invoke<void>("local_config_set", { config });
 export const findLocalModels = (folder: string, model: string) =>
   invoke<{ diffusionModel: string | null; highNoiseModel: string | null; textEncoder: string | null; vae: string | null }>("local_find_models", { folder, model });

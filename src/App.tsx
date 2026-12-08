@@ -26,6 +26,7 @@ import {
   VIDEO_FROM_PICTURE,
   apiKeyStatus,
   cancelAiRequest,
+  chooseLocalLoras,
   loadAiSettings,
   localModelReady,
   localStatus,
@@ -35,6 +36,8 @@ import {
   type AiSettings,
   type ApiKeyStatus,
   type KeyStatuses,
+  type LocalConfig,
+  type LocalLora,
   type LocalStatus,
   type Provider
 } from "./lib/ai";
@@ -84,6 +87,9 @@ type DocumentPanelProps = {
   onRequestOpenAiSettings: () => void;
   readyLocalModels: string[];
   onRequestLocalSettings: () => void;
+  localConfig: LocalConfig | null;
+  loraBaseModels: Record<string, string>;
+  onChooseLoras: (model: string, chosen: LocalLora[]) => void;
   onSettingsChange: (settings: AiSettings) => void;
   onCommit: (id: string, patch: Partial<Pick<ImageDocument, "base" | "baseAdjust" | "history" | "historyIndex">>, markDirty?: boolean) => void;
   onBusyChange: (id: string, busy: boolean) => void;
@@ -98,6 +104,9 @@ type DocumentPanelProps = {
   onFileTask: <T>(label: string, work: () => Promise<T>) => Promise<T>;
   command: EditorCommand | null;
 };
+
+/** One object for "no LoRA base models yet", so the document panels stay memoized. */
+const NO_BASE_MODELS: Record<string, string> = {};
 
 const DocumentPanel = memo(function DocumentPanel(props: DocumentPanelProps) {
   return (
@@ -128,6 +137,17 @@ export default function App() {
   const [localState, setLocalState] = useState<LocalStatus | null>(null);
   /** The local models whose files are set; one array per status, so the document panels stay memoized. */
   const localModels = useMemo(() => readyLocalModels(localState), [localState]);
+  const localStateRef = useRef(localState);
+  localStateRef.current = localState;
+  /** Saves which LoRAs of a local model the next images use. The saved settings hold the choice, so image requests from other programs use it too. */
+  const chooseLoras = useCallback((model: string, chosen: LocalLora[]) => {
+    const status = localStateRef.current;
+    const files = status?.config.models[model];
+    if (!status || !files) return;
+    const config = { ...status.config, models: { ...status.config.models, [model]: { ...files, chosenLoras: chosen } } };
+    setLocalState({ ...status, config });
+    chooseLocalLoras(model, chosen).catch(() => {});
+  }, []);
   /** Re-renders when prices or the spend record change. */
   usePrices();
   const spend = spendTotals();
@@ -1106,6 +1126,9 @@ export default function App() {
             onRequestOpenAiSettings={openConnect}
             readyLocalModels={localModels}
             onRequestLocalSettings={openLocalSettings}
+            localConfig={localState?.config ?? null}
+            loraBaseModels={localState?.loraBaseModels ?? NO_BASE_MODELS}
+            onChooseLoras={chooseLoras}
             onSettingsChange={setSettings}
             onCommit={commitHistory}
             onBusyChange={setBusy}

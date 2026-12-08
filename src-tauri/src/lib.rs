@@ -139,6 +139,7 @@ pub fn run() {
             openai::ai_edit_whole,
             local::local_status,
             local::local_config_set,
+            local::local_choose_loras,
             local::local_find_models,
             local::local_engine_download,
             local::local_load,

@@ -2,7 +2,10 @@
 
 Another program on this computer, such as Chat Sage, can ask Image Sage for
 images. Image Sage makes them with the local engine and the settings from
-Settings → Local, saves them as PNG files, and exits. No window opens.
+Settings → Local, saves them as PNG files, and exits. No window opens. The
+images use the LoRAs that are selected for the model in the prompt bar of the
+Image Sage window, at the strengths set there; the settings file holds that
+selection (`chosenLoras`).
 
 ```
 imagesage.exe --generate <request file>

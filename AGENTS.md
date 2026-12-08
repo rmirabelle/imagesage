@@ -41,6 +41,11 @@
   prompt), and Qwen-Image-2.1 (or a merge such as Noct Q) for new images and,
   through Regenerate, edits of the selected layer into a new layer. It reads the user's own
   model files in place; see `docs/RELEASING.md`.
+- Each local model has a LoRA list in Settings → Local (`loras`, with starting
+  strengths; a Wan 2.2 entry also says low-noise or high-noise model). The
+  prompt bar's LoRAs control and the video window (`src/components/LoraPicker.tsx`)
+  set which of them the next images or clips use (`chosenLoras`, saved in the
+  same settings file through `local_choose_loras`).
 - Video is not a layer type. Edit → Animate Layer sends the selected layer to
   a second window (`src-tauri/src/video.rs`, `src/components/VideoWindow.tsx`),
   which makes a short WebM clip with Wan 2.2 through the engine's `vid_gen`

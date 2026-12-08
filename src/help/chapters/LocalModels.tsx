@@ -29,9 +29,9 @@ export function LocalModels() {
       </p>
 
       <h2>Select the model files</h2>
-      <Shot name="settings-local-model" alt="The Chroma1-HD group of the Local settings" side="left" />
+      <Shot name="settings-local-model" alt="The model tabs of the Local settings, with the Chroma1-HD tab open" side="left" />
       <p>
-        Each model has its own group. An image model needs three files: the <b>Diffusion model</b>,
+        Each model has its own tab. The dot on a tab is green when all of the model's files are set. An image model needs three files: the <b>Diffusion model</b>,
         the <b>Text encoder</b>, and the <b>VAE</b>. Wan 2.2 needs a <b>Low-noise model</b> and
         a <b>High-noise model</b> in place of the single diffusion model.
       </p>
@@ -119,13 +119,39 @@ export function LocalModels() {
       <h2>Model options</h2>
       <p>
         Each image model has a <b>Sampler</b> and a <b>Scheduler</b>, with the recommended scheduler marked.
-        An optional <b>LoRA</b> file applies a style at an adjustable strength. <b>Prompt start</b> is placed
+        <b>Prompt start</b> is placed
         before the prompt of each new image, and <b>Negative prompt</b> lists what to avoid. Z-Image-Turbo
         has no negative prompt.
       </p>
       <Tip>
         Changes are saved at once and apply to the next image or video.
       </Tip>
+
+      <h2>LoRAs</h2>
+      <p>
+        A LoRA is a small add-on file, made for one model, that changes its style or adds a subject. Each
+        model has its own list of LoRAs in <MenuPath path="File > Settings > Local" />. <b>Add
+        LoRAs</b> adds one or more files to the list; the number next to each file is its starting strength,
+        where 1 is full strength. Below each name, Image Sage shows the base model that the file names in
+        its own data, so you can see that a LoRA is in the list of the correct model. Not every file names
+        one. The list does not apply a LoRA by itself.
+      </p>
+      <p>
+        <b>LoRAs</b> in the prompt bar sets which LoRAs of the list the next image uses. Select one or more,
+        and set the strength of each for this image. A LoRA starts at its strength from the list. The
+        selection stays until you change it, and each model has its own. The button shows how many LoRAs
+        are selected.
+      </p>
+      <p>
+        Several LoRAs at full strength can distort an image. When you combine them, reduce the strength of
+        each.
+      </p>
+      <p>
+        Wan 2.2 has two models, and its LoRAs usually come as a pair: one file for the low-noise model and
+        one for the high-noise model. In the list, each Wan 2.2 LoRA has a selector for its model; Image
+        Sage sets it from the words "high" or "low" in the file name. Select the LoRAs for a video in the
+        video window.
+      </p>
     </>
   );
 }

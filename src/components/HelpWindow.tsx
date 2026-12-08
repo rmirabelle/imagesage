@@ -68,6 +68,7 @@ export function HelpWindow() {
         <div className="brand" data-tauri-drag-region>
           <img src="/icon.ico" alt="" />
           <span>Image Sage Help</span>
+          {import.meta.env.DEV && <span className="brand-dev">DEV</span>}
         </div>
         <div className="titlebar-spacer" data-tauri-drag-region />
         <WindowControls />

@@ -12,11 +12,14 @@ import {
   VIDEO_MODELS,
   cancelAiRequest,
   localModelReady,
+  chooseLocalLoras,
   localStatus,
   makeLocalVideo,
   type AiStage,
+  type LocalLora,
   type LocalStatus
 } from "../lib/ai";
+import { LoraRows } from "./LoraPicker";
 import { WindowControls } from "./WindowControls";
 
 /** What the editor sent: the layer's picture (a PNG data URL), its prompt, and its name. */
@@ -145,6 +148,14 @@ export function VideoWindow() {
   const model = chosenModel && readyModels.includes(chosenModel) ? chosenModel : readyModels[0] ?? VIDEO_FROM_PICTURE;
   const ready = readyModels.includes(model);
   const fromPicture = model === VIDEO_FROM_PICTURE;
+  /** The settings of the chosen Wan 2.2 model; its LoRA list is in Settings → Local. */
+  const files = status?.config.models[model];
+  /** Sets which LoRAs of the list the next video uses, and how strongly. */
+  const chooseLoras = (chosen: LocalLora[]) => {
+    if (!status || !files) return;
+    setStatus({ ...status, config: { ...status.config, models: { ...status.config.models, [model]: { ...files, chosenLoras: chosen } } } });
+    chooseLocalLoras(model, chosen).catch(() => {});
+  };
   const pixels = CLIP_QUALITIES.find((item) => item.id === quality)?.pixels ?? CLIP_QUALITIES[0].pixels;
   const size = shape ? clipSize(shape.width, shape.height, pixels) : null;
 
@@ -220,6 +231,7 @@ export function VideoWindow() {
         <div className="brand" data-tauri-drag-region>
           <img src="/icon.ico" alt="" />
           <span>Image Sage Video</span>
+          {import.meta.env.DEV && <span className="brand-dev">DEV</span>}
         </div>
         <div className="titlebar-spacer" data-tauri-drag-region />
         <WindowControls />
@@ -256,6 +268,22 @@ export function VideoWindow() {
             ))}
           </select>
         </div>
+        {files && (
+          <div className="form-row form-row-top">
+            <span className="form-row-label">LoRAs</span>
+            <div className="video-loras">
+              {files.loras.length === 0 && <p>None. Add Wan 2.2 LoRAs in File → Settings → Local of the main window.</p>}
+              <LoraRows
+                library={files.loras}
+                chosen={files.chosenLoras}
+                baseModels={status?.loraBaseModels ?? {}}
+                showTarget
+                disabled={Boolean(job)}
+                onChange={chooseLoras}
+              />
+            </div>
+          </div>
+        )}
         <div className="form-row">
           <label className="form-row-label" htmlFor="video-size">Size</label>
           <select id="video-size" value={quality} disabled={Boolean(job)} onChange={(event) => setQuality(event.target.value)}>

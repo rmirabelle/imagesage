@@ -61,6 +61,7 @@ import {
 import { localImageSize } from "../editor/localSize";
 import { layerSettings, parseRecipe, sameShape, type LayerSettings } from "../editor/recipe";
 import { InspectLayerDialog } from "./InspectLayerDialog";
+import { LoraPicker } from "./LoraPicker";
 import { PasteSettingsDialog } from "./PasteSettingsDialog";
 import { CLIP_QUALITIES, CLIP_SOURCE_PIXELS, clipSize } from "../editor/clipSize";
 import type { Adjustment, BlendMode, EditStep, LayerAdjust, LayerPart, LocalRecipe, MaskImage, Point, Rect, SentRegion, TransformSource } from "../editor/types";
@@ -81,7 +82,9 @@ import {
   stageLabel,
   type AiProgress,
   type AiSettings,
-  type AiStage
+  type AiStage,
+  type LocalConfig,
+  type LocalLora
 } from "../lib/ai";
 import {
   estimateOpenAiImage,
@@ -618,6 +621,12 @@ interface Props {
   /** The local models whose files are set, with the engine installed. */
   readyLocalModels: string[];
   onRequestLocalSettings: () => void;
+  /** The local settings; the prompt bar reads each model's LoRAs from them. */
+  localConfig: LocalConfig | null;
+  /** Sets which LoRAs of a local model the next images use, and how strongly. */
+  /** The base model that each LoRA file names in its header, by file path. */
+  loraBaseModels: Record<string, string>;
+  onChooseLoras: (model: string, chosen: LocalLora[]) => void;
   onSettingsChange: (settings: AiSettings) => void;
   onCommit: (id: string, patch: Partial<Pick<ImageDocument, "base" | "baseAdjust" | "history" | "historyIndex" | "surface">>, markDirty?: boolean) => void;
   onBusyChange: (id: string, busy: boolean) => void;
@@ -721,6 +730,9 @@ export function Editor({
   onRequestOpenAiSettings,
   readyLocalModels,
   onRequestLocalSettings,
+  localConfig,
+  loraBaseModels,
+  onChooseLoras,
   onSettingsChange,
   onCommit,
   onBusyChange,
@@ -6064,6 +6076,16 @@ export function Editor({
                   />
                   Same seed
                 </label>
+              )}
+              {localChosen && localConfig?.models[settings.wholeModel] && (
+                <LoraPicker
+                  modelName={modelLabel(settings.wholeModel).replace(" (local)", "")}
+                  library={localConfig.models[settings.wholeModel].loras ?? []}
+                  chosen={localConfig.models[settings.wholeModel].chosenLoras ?? []}
+                  baseModels={loraBaseModels}
+                  onChange={(chosen) => onChooseLoras(settings.wholeModel, chosen)}
+                  onManage={onRequestLocalSettings}
+                />
               )}
               </>)}
           </div>

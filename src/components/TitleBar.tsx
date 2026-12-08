@@ -26,6 +26,8 @@ export function TitleBar({ updateAvailable, onAbout, end }: Props) {
       <div className="brand" data-tauri-drag-region>
         <img src="/icon.ico" alt="" />
         <span>Image Sage</span>
+        {/* Only the dev build shows this, so it is never mixed up with the installed app. */}
+        {import.meta.env.DEV && <span className="brand-dev">DEV</span>}
       </div>
       {updateAvailable && (
         <button className="titlebar-update-button" onClick={onAbout} data-help="A new Image Sage version is available">

@@ -205,10 +205,25 @@ const ENGINE_ZIPS: [EngineZip; 2] = [
     },
 ];
 
+/// A LoRA file with a strength: 1 is full strength.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LoraChoice {
+    file: String,
+    strength: f64,
+    /// Wan 2.2 only: the LoRA is for the high-noise model; without it, for the low-noise model.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    high_noise: bool,
+}
+
 /// One local model's files and image settings.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ModelConfig {
+    /// The model's LoRA library: the files the user can choose from for an image or clip, each with its starting strength.
+    loras: Vec<LoraChoice>,
+    /// The library LoRAs that the next images or clips use, each at the strength chosen in the prompt bar or the video window.
+    chosen_loras: Vec<LoraChoice>,
     /// For Wan 2.2, the low-noise model: it finishes the clip that the high-noise model starts.
     diffusion_model: String,
     /// Wan 2.2 only: the high-noise model, which makes the first sampling steps.
@@ -224,11 +239,11 @@ pub struct ModelConfig {
     sampler: String,
     /// The engine's scheduler name, such as `beta`.
     scheduler: String,
-    /// An optional LoRA file that changes the model's style, such as a photo look; empty means none. For Wan 2.2, the low-noise model's LoRA.
+    /// The one LoRA of older settings (for Wan 2.2, the low-noise model's), which `tidy_loras` moves to `loras`; empty means none.
     lora: String,
     /// How strongly the LoRA applies: 1 is full strength, 0 turns it off.
     lora_strength: f64,
-    /// Wan 2.2 only: an optional LoRA file for the high-noise model; empty means none.
+    /// Wan 2.2 only: the high-noise model's one LoRA of older settings, which `tidy_loras` moves to `loras`; empty means none.
     high_noise_lora: String,
     /// How strongly the high-noise LoRA applies.
     high_noise_lora_strength: f64,
@@ -273,6 +288,8 @@ const OLD_DEFAULT_NEGATIVE_PROMPT: &str = "low quality, ugly, unfinished, out of
 impl ModelConfig {
     fn defaults(model: LocalModel) -> Self {
         Self {
+            loras: Vec::new(),
+            chosen_loras: Vec::new(),
             diffusion_model: String::new(),
             high_noise_model: String::new(),
             text_encoder: String::new(),
@@ -303,23 +320,22 @@ impl ModelConfig {
             .map(|(_, name)| name)
             .collect();
         let lost = |path: &str| !path.trim().is_empty() && !Path::new(path.trim()).is_file();
-        if lost(&self.lora) {
-            missing.push(if model.video() { "low-noise LoRA" } else { "LoRA" });
-        }
-        if lost(&self.high_noise_lora) {
-            missing.push("high-noise LoRA");
+        if self.loras.iter().map(|lora| &lora.file).chain([&self.lora, &self.high_noise_lora]).any(|file| lost(file)) {
+            missing.push("LoRA");
         }
         missing
     }
 
     /**
      * The folder the engine reads LoRAs from, when a LoRA is set. The engine
-     * has one LoRA folder: for two LoRAs in different folders, it is the
-     * nearest folder that holds both.
+     * has one LoRA folder: for LoRAs in different folders, it is the
+     * nearest folder that holds them all. The whole library counts, so the
+     * folder stays the same when the user chooses other LoRAs for an image.
      */
     fn lora_dir(&self) -> Option<PathBuf> {
         let folders: Vec<&Path> = [&self.lora, &self.high_noise_lora]
             .into_iter()
+            .chain(self.loras.iter().chain(&self.chosen_loras).map(|lora| &lora.file))
             .filter(|path| !path.trim().is_empty())
             .filter_map(|path| Path::new(path.trim()).parent())
             .collect();
@@ -337,12 +353,15 @@ impl ModelConfig {
     }
 
     /**
-     * The LoRA list of a job: the LoRA for the (low-noise) model, then for
-     * Wan 2.2 the high-noise model's LoRA. A LoRA of strength 0 is left out.
+     * The LoRA list of a job: the chosen LoRAs of the library, each for the
+     * model or, with Wan 2.2, for its low-noise or high-noise model. The one
+     * LoRA of older settings comes after them. A LoRA of strength 0 is left out.
      */
     fn job_loras(&self) -> Vec<Value> {
-        [(&self.lora, self.lora_strength, false), (&self.high_noise_lora, self.high_noise_lora_strength, true)]
-            .into_iter()
+        self.chosen_loras
+            .iter()
+            .map(|lora| (&lora.file, lora.strength, lora.high_noise))
+            .chain([(&self.lora, self.lora_strength, false), (&self.high_noise_lora, self.high_noise_lora_strength, true)])
             .filter(|(_, strength, _)| *strength != 0.0)
             .filter_map(|(lora, strength, high_noise)| {
                 let name = self.lora_name(lora)?;
@@ -353,6 +372,36 @@ impl ModelConfig {
                 })
             })
             .collect()
+    }
+
+    /**
+     * Makes the LoRA settings consistent. The one LoRA of older settings
+     * (Wan 2.2 had one for each of its two models) goes to the library and
+     * stays chosen, so the next image or clip is as before. A chosen LoRA
+     * that is no longer in the library is removed. Only Wan 2.2 has a
+     * high-noise model, and the library says which model a LoRA is for.
+     */
+    fn tidy_loras(&mut self, model: LocalModel) {
+        let low = (std::mem::take(&mut self.lora), self.lora_strength, false);
+        let high = (std::mem::take(&mut self.high_noise_lora), self.high_noise_lora_strength, true);
+        for (file, strength, high_noise) in [low, high] {
+            if !file.trim().is_empty() && !self.loras.iter().any(|lora| lora.file == file) {
+                let old = LoraChoice { file, strength, high_noise };
+                self.loras.push(old.clone());
+                self.chosen_loras.push(old);
+            }
+        }
+        self.loras.retain(|lora| !lora.file.trim().is_empty());
+        let mut seen = Vec::new();
+        self.loras.retain(|lora| !seen.contains(&lora.file) && { seen.push(lora.file.clone()); true });
+        for lora in &mut self.loras {
+            lora.high_noise &= model.video();
+        }
+        let mut chosen = Vec::new();
+        self.chosen_loras.retain(|lora| seen.contains(&lora.file) && !chosen.contains(&lora.file) && { chosen.push(lora.file.clone()); true });
+        for lora in &mut self.chosen_loras {
+            lora.high_noise = self.loras.iter().any(|item| item.file == lora.file && item.high_noise);
+        }
     }
 }
 
@@ -377,9 +426,70 @@ impl LocalConfig {
     }
 }
 
+/**
+ * The base model that a safetensors header names, from the fields that LoRA
+ * trainers write: `modelspec.architecture` (for example `flux-1-dev/lora`),
+ * then kohya's `ss_base_model_version`, then `base_model`, then the file
+ * name of the model the LoRA was trained on. None when no field is filled in.
+ */
+fn header_base_model(header: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Header {
+        #[serde(rename = "__metadata__", default)]
+        metadata: BTreeMap<String, Value>,
+    }
+    let header: Header = serde_json::from_str(header).ok()?;
+    ["modelspec.architecture", "ss_base_model_version", "base_model", "ss_sd_model_name"].into_iter().find_map(|key| {
+        let text = header.metadata.get(key)?.as_str()?.trim();
+        let text = text.strip_suffix("/lora").unwrap_or(text);
+        let name = Path::new(text).file_name()?.to_string_lossy();
+        let name = name.trim_end_matches(".safetensors").trim_end_matches(".gguf").trim_end_matches(".ckpt");
+        (!name.is_empty() && !name.eq_ignore_ascii_case("none")).then(|| name.to_string())
+    })
+}
+
+/// A safetensors header larger than this is not read.
+const MAX_LORA_HEADER: u64 = 64 * 1024 * 1024;
+
+/// The base model that a LoRA file names in its header. None for a file that is not safetensors or that names no model.
+fn read_lora_base_model(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut length = [0u8; 8];
+    file.read_exact(&mut length).ok()?;
+    let length = u64::from_le_bytes(length);
+    if length == 0 || length > MAX_LORA_HEADER {
+        return None;
+    }
+    let mut header = String::new();
+    file.take(length).read_to_string(&mut header).ok()?;
+    header_base_model(&header)
+}
+
+/**
+ * `read_lora_base_model`, kept for each file until the file changes: a
+ * header can be some megabytes, and the settings ask again after each save.
+ */
+fn lora_base_model(file: &str) -> Option<String> {
+    type Known = std::collections::HashMap<String, (u64, Option<std::time::SystemTime>, Option<String>)>;
+    static KNOWN: std::sync::OnceLock<Mutex<Known>> = std::sync::OnceLock::new();
+    let info = std::fs::metadata(file.trim()).ok()?;
+    let stamp = (info.len(), info.modified().ok());
+    let mut known = KNOWN.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((size, modified, base)) = known.get(file) {
+        if (*size, *modified) == stamp {
+            return base.clone();
+        }
+    }
+    let base = read_lora_base_model(Path::new(file.trim()));
+    known.insert(file.to_string(), (stamp.0, stamp.1, base.clone()));
+    base
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalStatus {
+    /// The base model that each LoRA file of the settings names in its header, by file path. A file that names none is not here.
+    lora_base_models: BTreeMap<String, String>,
     engine_installed: bool,
     engine_size_bytes: u64,
     config: LocalConfig,
@@ -486,6 +596,7 @@ fn recipe_files(base: &ModelConfig, recipe: &JobRecipe) -> Result<ModelConfig, S
         prompt_prefix: Some(String::new()),
         sampler: recipe.sampler.clone(),
         scheduler: recipe.scheduler.clone(),
+        chosen_loras: Vec::new(),
         lora: String::new(),
         lora_strength: 0.0,
         high_noise_lora: String::new(),
@@ -493,16 +604,7 @@ fn recipe_files(base: &ModelConfig, recipe: &JobRecipe) -> Result<ModelConfig, S
         ..base.clone()
     };
     for lora in &recipe.loras {
-        let (slot, strength) = if lora.high_noise {
-            (&mut files.high_noise_lora, &mut files.high_noise_lora_strength)
-        } else {
-            (&mut files.lora, &mut files.lora_strength)
-        };
-        if !slot.is_empty() {
-            return Err("The saved settings have more than one LoRA for the model. Image Sage uses one LoRA for each model.".into());
-        }
-        *slot = lora.file.clone();
-        *strength = lora.strength;
+        files.chosen_loras.push(LoraChoice { file: lora.file.clone(), strength: lora.strength, high_noise: lora.high_noise });
     }
     let lora_files = recipe.loras.iter().map(|lora| lora.file.as_str());
     for path in [files.diffusion_model.as_str(), files.text_encoder.as_str(), files.vae.as_str()].into_iter().chain(lora_files) {
@@ -683,6 +785,7 @@ fn parse_config(text: &str) -> LocalConfig {
             files.scheduler = model.default_scheduler().into();
         }
         files.prompt_prefix.get_or_insert_with(|| model.default_prompt_prefix().into());
+        files.tidy_loras(model);
     }
     config
 }
@@ -690,7 +793,15 @@ fn parse_config(text: &str) -> LocalConfig {
 #[tauri::command]
 pub fn local_status(app: AppHandle, engine: State<'_, LocalEngine>) -> Result<LocalStatus, String> {
     let config = load_config(&app)?;
+    let lora_base_models = config
+        .models
+        .values()
+        .flat_map(|files| files.loras.iter().map(|lora| &lora.file).chain([&files.lora, &files.high_noise_lora]))
+        .filter(|file| !file.trim().is_empty())
+        .filter_map(|file| Some((file.clone(), lora_base_model(file)?)))
+        .collect();
     Ok(LocalStatus {
+        lora_base_models,
         engine_installed: engine_installed(&engines_dir(&app)?.join(ENGINE_BUILD)),
         engine_size_bytes: ENGINE_ZIPS.iter().map(|zip| zip.size).sum(),
         missing: LOCAL_MODELS.into_iter().map(|model| (model, config.model(model).missing(model))).collect(),
@@ -703,7 +814,10 @@ pub fn local_status(app: AppHandle, engine: State<'_, LocalEngine>) -> Result<Lo
 
 /// Saves the settings. A running engine that is not busy stops when its model files change.
 #[tauri::command]
-pub fn local_config_set(app: AppHandle, engine: State<'_, LocalEngine>, config: LocalConfig) -> Result<(), String> {
+pub fn local_config_set(app: AppHandle, engine: State<'_, LocalEngine>, mut config: LocalConfig) -> Result<(), String> {
+    for (model, files) in &mut config.models {
+        files.tidy_loras(*model);
+    }
     let text = serde_json::to_string_pretty(&config).map_err(|error| format!("Could not save the settings: {error}"))?;
     std::fs::write(config_path(&app)?, text).map_err(|error| format!("Could not save the settings: {error}"))?;
     let mut slot = engine.lock();
@@ -718,6 +832,22 @@ pub fn local_config_set(app: AppHandle, engine: State<'_, LocalEngine>, config: 
         server.idle_minutes = config.idle_minutes;
     }
     Ok(())
+}
+
+/**
+ * Saves which LoRAs of a model's library the next images or clips use. It
+ * reads the saved settings again first, so the main window and the video
+ * window do not overwrite each other's choice.
+ */
+#[tauri::command]
+pub fn local_choose_loras(app: AppHandle, model: LocalModel, chosen: Vec<LoraChoice>) -> Result<(), String> {
+    let mut config = load_config(&app)?;
+    let mut files = config.model(model);
+    files.chosen_loras = chosen;
+    files.tidy_loras(model);
+    config.models.insert(model, files);
+    let text = serde_json::to_string_pretty(&config).map_err(|error| format!("Could not save the settings: {error}"))?;
+    std::fs::write(config_path(&app)?, text).map_err(|error| format!("Could not save the settings: {error}"))
 }
 
 /// The engine's start settings: its model files and the LoRA folder. The LoRAs and their strength apply per job.
@@ -1978,6 +2108,57 @@ mod tests {
     }
 
     #[test]
+    fn the_one_lora_of_older_settings_goes_to_the_library_and_stays_chosen() {
+        let saved = parse_config(r#"{"models":{"chroma1-hd":{"lora":"D:\\loras\\Photo.safetensors","loraStrength":0.6},"wan-2.2-i2v":{"highNoiseLora":"D:\\loras\\Motion.safetensors","highNoiseLoraStrength":1.0}}}"#);
+        let chroma = saved.model(LocalModel::Chroma);
+        let photo = LoraChoice { file: "D:\\loras\\Photo.safetensors".into(), strength: 0.6, high_noise: false };
+        assert_eq!(chroma.lora, "");
+        assert_eq!(chroma.loras, vec![photo.clone()]);
+        assert_eq!(chroma.chosen_loras, vec![photo]);
+        let wan = saved.model(LocalModel::WanImage);
+        assert_eq!(wan.lora, "");
+        assert_eq!(wan.chosen_loras, vec![LoraChoice { file: "D:\\loras\\Motion.safetensors".into(), strength: 1.0, high_noise: true }]);
+    }
+
+    #[test]
+    fn a_lora_header_names_its_base_model() {
+        let header = |metadata: Value| json!({ "__metadata__": metadata, "lora.weight": { "dtype": "F16", "shape": [4, 4], "data_offsets": [0, 32] } }).to_string();
+        assert_eq!(header_base_model(&header(json!({ "modelspec.architecture": "flux-1-dev/lora", "ss_base_model_version": "flux1" }))).as_deref(), Some("flux-1-dev"));
+        assert_eq!(header_base_model(&header(json!({ "ss_base_model_version": "sdxl_base_v1-0" }))).as_deref(), Some("sdxl_base_v1-0"));
+        assert_eq!(header_base_model(&header(json!({ "ss_sd_model_name": "D:\\models\\Chroma1-HD.safetensors" }))).as_deref(), Some("Chroma1-HD"));
+        assert_eq!(header_base_model(&header(json!({ "ss_base_model_version": "None", "ss_network_dim": "16" }))), None);
+        assert_eq!(header_base_model(r#"{"lora.weight":{"dtype":"F16","shape":[4,4],"data_offsets":[0,32]}}"#), None);
+        assert_eq!(header_base_model("not json"), None);
+
+        let path = std::env::temp_dir().join(format!("imagesage-lora-{}.safetensors", std::process::id()));
+        let text = header(json!({ "modelspec.architecture": "qwen-image/lora" }));
+        std::fs::write(&path, [&(text.len() as u64).to_le_bytes()[..], text.as_bytes(), &[0u8; 32]].concat()).unwrap();
+        assert_eq!(lora_base_model(&path.to_string_lossy()).as_deref(), Some("qwen-image"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_job_uses_the_chosen_loras_of_the_library() {
+        let lora = |name: &str, strength: f64| LoraChoice { file: format!("D:\\models\\loras\\{name}"), strength, high_noise: false };
+        let mut files = ModelConfig {
+            loras: vec![lora("Photo.safetensors", 0.75), lora("style\\Film.safetensors", 1.0), lora("Unused.safetensors", 1.0)],
+            chosen_loras: vec![lora("Photo.safetensors", 0.5), lora("style\\Film.safetensors", 0.9), lora("Removed.safetensors", 1.0)],
+            ..ModelConfig::defaults(LocalModel::Chroma)
+        };
+        files.tidy_loras(LocalModel::Chroma);
+        assert_eq!(files.chosen_loras.len(), 2);
+        assert_eq!(files.lora_dir(), Some(PathBuf::from("D:\\models\\loras")));
+        let body = generate_body(LocalModel::Chroma, "a cat", 1024, 768, 30, &files, None, 7);
+        assert_eq!(body["lora"], json!([{ "path": "Photo.safetensors", "multiplier": 0.5 }, { "path": "style/Film.safetensors", "multiplier": 0.9 }]));
+        let recipe = job_recipe(LocalModel::Chroma, &files, &body);
+        assert_eq!(recipe["loras"].as_array().map(Vec::len), Some(2));
+        /* Another choice keeps the LoRA folder, so the engine does not restart. */
+        let none = ModelConfig { chosen_loras: Vec::new(), ..files.clone() };
+        assert!(same_files(&files, &none));
+        assert!(generate_body(LocalModel::Chroma, "a cat", 1024, 768, 30, &none, None, 7).get("lora").is_none());
+    }
+
+    #[test]
     fn a_model_from_a_newer_version_does_not_lose_the_other_settings() {
         let saved = parse_config(r#"{"idleMinutes":7,"models":{"chroma1-hd":{"vae":"C:\\ae.safetensors"},"some-later-model":{"vae":"C:\\x.safetensors"}}}"#);
         assert_eq!(saved.idle_minutes, 7);
@@ -2139,7 +2320,7 @@ mod tests {
                 { "path": "Motion_High.safetensors", "multiplier": 0.8, "is_high_noise": true }
             ])
         );
-        assert_eq!(files.missing(LocalModel::WanImage)[4..], ["low-noise LoRA", "high-noise LoRA"]);
+        assert_eq!(files.missing(LocalModel::WanImage)[4..], ["LoRA"]);
         /* LoRAs in two folders: the engine reads them from the nearest folder that holds both. */
         files.high_noise_lora = "D:\\models\\loras\\wan\\Motion_High.safetensors".into();
         assert_eq!(files.lora_dir(), Some(PathBuf::from("D:\\models\\loras")));
@@ -2164,7 +2345,7 @@ mod tests {
         let saved = |name: &str| json!({ "models": { "wan-2.2": { "diffusionModel": format!("D:\\models\\{name}"), "lora": "D:\\loras\\a.safetensors" } } }).to_string();
         let config = parse_config(&saved("wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors"));
         assert!(config.model(LocalModel::WanText).diffusion_model.ends_with("wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors"));
-        assert_eq!(config.model(LocalModel::WanText).lora, "D:\\loras\\a.safetensors");
+        assert_eq!(config.model(LocalModel::WanText).chosen_loras[0].file, "D:\\loras\\a.safetensors");
         assert_eq!(config.model(LocalModel::WanImage), ModelConfig::defaults(LocalModel::WanImage));
         let config = parse_config(&saved("wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"));
         assert!(config.model(LocalModel::WanImage).diffusion_model.ends_with("wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"));

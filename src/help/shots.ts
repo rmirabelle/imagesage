@@ -112,14 +112,17 @@ export const SHOTS: Shot[] = [
   settings("settings-general", "General", [".settings-dialog .settings-pane-intro", ".settings-dialog .settings-group"]),
   settings("settings-local-engine", "Local", (page) => page.findAll(".settings-dialog .settings-group.local-files").slice(0, 1)),
   {
-    /** The first model group: its title, its status and its file rows. The group is scrolled to the top of the pane first. */
-    ...settings("settings-local-model", "Local", (page) => Array.from(page.findAll(".settings-dialog .settings-group.local-files")[1]?.children ?? []).slice(0, 5)),
+    /** The model tabs, and the open tab's status and file rows. The tabs are scrolled to the top of the pane first. */
+    ...settings("settings-local-model", "Local", (page) => [
+      ...page.findAll(".settings-dialog .local-tabs"),
+      ...Array.from(page.findAll(".settings-dialog .local-tab-panel")[0]?.children ?? []).slice(0, 4)
+    ]),
     setup: async (page) => {
       await page.menuCommand("File", "Settings\u2026");
       await page.waitFor(".settings-dialog .settings-pane");
       page.pressText(".settings-dialog .settings-nav button", "Local");
       await page.settle(300);
-      page.findAll(".settings-dialog .settings-group.local-files")[1]?.scrollIntoView({ block: "start" });
+      page.findAll(".settings-dialog .local-tabs")[0]?.scrollIntoView({ block: "start" });
     }
   },
   {
