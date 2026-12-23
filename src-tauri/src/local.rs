@@ -17,7 +17,8 @@ use crate::requests::{self, AiImage, AiRequests, ProgressReporter};
  * The optional local engine: stable-diffusion.cpp's `sd-server.exe` (CUDA 12
  * build) runs a local model on this computer. Chroma1-HD makes new images
  * from a prompt; Qwen-Image-2.1 (or a merge of it, such as Noct Q) also
- * edits the whole image. Z-Image-Turbo makes new images in a few steps. Wan 2.2 makes a short video clip: its image-to-video
+ * edits the whole image. Z-Image-Turbo makes new images in a few steps.
+ * Krea 2 Noct makes photoreal images in a few steps without guidance. Wan 2.2 makes a short video clip: its image-to-video
  * model from a first picture, its text-to-video model from the prompt alone.
  * Each has its own files and settings. The engine downloads once, on first use, from a
  * pinned upstream release and is checked against its SHA-256. The model
@@ -43,13 +44,15 @@ pub enum LocalModel {
     Qwen,
     #[serde(rename = "z-image-turbo")]
     ZImage,
+    #[serde(rename = "krea2-noct")]
+    Krea2,
     #[serde(rename = "wan-2.2-i2v")]
     WanImage,
     #[serde(rename = "wan-2.2-t2v")]
     WanText,
 }
 
-const LOCAL_MODELS: [LocalModel; 5] = [LocalModel::Chroma, LocalModel::Qwen, LocalModel::ZImage, LocalModel::WanImage, LocalModel::WanText];
+const LOCAL_MODELS: [LocalModel; 6] = [LocalModel::Chroma, LocalModel::Krea2, LocalModel::Qwen, LocalModel::ZImage, LocalModel::WanImage, LocalModel::WanText];
 /// The one Wan 2.2 entry of settings saved before image-to-video and text-to-video had their own files.
 const OLD_WAN_KEY: &str = "wan-2.2";
 
@@ -59,6 +62,7 @@ impl LocalModel {
             Self::Chroma => "Chroma1-HD",
             Self::Qwen => "Qwen-Image-2.1",
             Self::ZImage => "Z-Image-Turbo",
+            Self::Krea2 => "Krea 2 Noct",
             Self::WanImage => "Wan 2.2 image-to-video",
             Self::WanText => "Wan 2.2 text-to-video",
         }
@@ -76,17 +80,17 @@ impl LocalModel {
 
     /**
      * Chroma reads a T5 text encoder and Wan 2.2 reads UMT5; Qwen-Image-2.1
-     * reads Qwen3-VL, which also sees the image to edit, and Z-Image-Turbo
-     * reads Qwen3 4B.
+     * reads Qwen3-VL, which also sees the image to edit, Z-Image-Turbo
+     * reads Qwen3 4B, and Krea 2 Noct reads Qwen3-VL 4B.
      */
     fn encoder_flag(self) -> &'static str {
         match self {
             Self::Chroma | Self::WanImage | Self::WanText => "--t5xxl",
-            Self::Qwen | Self::ZImage => "--llm",
+            Self::Qwen | Self::ZImage | Self::Krea2 => "--llm",
         }
     }
 
-    /// Only Qwen-Image-2.1 edits an image; Chroma and Z-Image-Turbo make new images only.
+    /// Only Qwen-Image-2.1 edits an image; Chroma, Z-Image-Turbo and Krea 2 Noct make new images only.
     fn edits(self) -> bool {
         self == Self::Qwen
     }
@@ -95,45 +99,46 @@ impl LocalModel {
      * The guidance: SwarmUI's 3.5 gives Chroma photo results, and Noct Q's
      * author uses 3 with the negative prompt. Z-Image-Turbo learned to work
      * without guidance, so its scale is 1; the negative prompt then has no
-     * effect.
+     * effect. Krea 2 Noct is a Turbo merge made for CFG 1 too.
      */
     fn cfg_scale(self) -> f64 {
         match self {
             Self::Chroma | Self::WanImage | Self::WanText => 3.5,
             Self::Qwen => 3.0,
-            Self::ZImage => 1.0,
+            Self::ZImage | Self::Krea2 => 1.0,
         }
     }
 
     /**
      * Chroma1-HD's intended flow shift, as ComfyUI and SwarmUI use it; the
      * engine's automatic shift is higher and gives soft, airbrushed images.
-     * Qwen-Image-2.1 and Z-Image-Turbo use the engine's own shift.
+     * Qwen-Image-2.1, Z-Image-Turbo and Krea 2 Noct use the engine's own shift.
      */
     fn flow_shift(self) -> Option<f64> {
         match self {
             Self::Chroma => Some(1.0),
-            Self::Qwen | Self::ZImage | Self::WanImage | Self::WanText => None,
+            Self::Qwen | Self::ZImage | Self::Krea2 | Self::WanImage | Self::WanText => None,
         }
     }
 
     /**
      * The words a new image's prompt starts with. Chroma learned from many
      * anime and furry drawings, so a prompt without a style often comes out
-     * drawn; "A photo." makes photos the norm. Qwen-Image-2.1 draws photos
-     * without help.
+     * drawn; "A photo." makes photos the norm. Qwen-Image-2.1 and Krea 2
+     * Noct draw photos without help.
      */
     fn default_prompt_prefix(self) -> &'static str {
         match self {
             Self::Chroma => "A photo.",
-            Self::Qwen | Self::ZImage | Self::WanImage | Self::WanText => "",
+            Self::Qwen | Self::ZImage | Self::Krea2 | Self::WanImage | Self::WanText => "",
         }
     }
 
-    /// Beta is what SwarmUI and ComfyUI use for Chroma; Noct Q's author uses Simple, as ComfyUI does for Z-Image-Turbo.
+    /// Beta is what SwarmUI and ComfyUI use for Chroma; Noct Q and Z-Image-Turbo use Simple, as ComfyUI does; Krea 2 Noct uses Discrete, as the engine's Krea2 template does.
     fn default_scheduler(self) -> &'static str {
         match self {
             Self::Chroma => "beta",
+            Self::Krea2 => "discrete",
             Self::Qwen | Self::ZImage | Self::WanImage | Self::WanText => "simple",
         }
     }
@@ -141,16 +146,19 @@ impl LocalModel {
     fn model_args(self) -> Option<&'static str> {
         match self {
             Self::Chroma => Some("chroma_use_dit_mask=false"),
-            Self::Qwen | Self::ZImage | Self::WanImage | Self::WanText => None,
+            Self::Qwen | Self::ZImage | Self::Krea2 | Self::WanImage | Self::WanText => None,
         }
     }
 
-    /// Sampling steps for each quality (the webview shows the same values). Z-Image-Turbo is made for 8 steps.
+    /// Sampling steps for each quality (the webview shows the same values). Z-Image-Turbo and Krea 2 Noct are made for 8 steps.
     fn steps(self, quality: &str) -> u32 {
         match (self, quality) {
             (Self::ZImage, "low") => 6,
             (Self::ZImage, "high") => 12,
             (Self::ZImage, _) => 8,
+            (Self::Krea2, "low") => 6,
+            (Self::Krea2, "high") => 12,
+            (Self::Krea2, _) => 8,
             (Self::Chroma, "low") => 20,
             (Self::Chroma, "high") => 40,
             (Self::Chroma, _) => 30,
@@ -170,10 +178,10 @@ impl LocalModel {
         }
     }
 
-    /// What every image or clip avoids in a new config. Z-Image-Turbo has none: it runs without guidance, so the engine ignores it.
+    /// What every image or clip avoids in a new config. Z-Image-Turbo and Krea 2 Noct have none: they run without guidance, so the engine ignores it.
     fn default_negative_prompt(self) -> &'static str {
         match self {
-            Self::ZImage => "",
+            Self::ZImage | Self::Krea2 => "",
             Self::WanImage | Self::WanText => DEFAULT_VIDEO_NEGATIVE_PROMPT,
             Self::Chroma | Self::Qwen => DEFAULT_NEGATIVE_PROMPT,
         }
@@ -933,6 +941,25 @@ fn find_models(folder: &Path, model: LocalModel) -> FoundModels {
                 }),
             }
         }
+        /* Krea 2 Noct uses Qwen3-VL 4B as its text encoder and the Wan 2.1 VAE (the Qwen-Image VAE). */
+        LocalModel::Krea2 => FoundModels {
+            high_noise_model: None,
+            diffusion_model: best_file(&root, &diffusion, |name| {
+                if !model_file(name) {
+                    None
+                } else if name.contains("kreanoct") {
+                    Some(if name.contains("v4") { 0 } else { 1 })
+                } else {
+                    (name.contains("krea2") && !name.contains("vae")).then_some(2)
+                }
+            }),
+            text_encoder: best_file(&root, &encoders, |name| {
+                (model_file(name) && name.contains("qwen3vl") && name.contains("4b")).then(|| if name.contains("fp8") { 0 } else if name.contains("bf16") { 1 } else { 2 })
+            }),
+            vae: best_file(&root, &["vae"], |name| {
+                (model_file(name) && (name.contains("qwen_image_vae") || name.contains("wan_2.1_vae"))).then(|| if name.contains("wan_2.1_vae") { 0 } else { 1 })
+            }),
+        },
         /* Each Wan 2.2 model has a low-noise and a high-noise file, with `i2v` or `t2v` in the names. */
         LocalModel::WanImage | LocalModel::WanText => {
             let kind = if model.starts_from_picture() { "i2v" } else { "t2v" };
@@ -1832,7 +1859,7 @@ fn plan_file_request(text: &str) -> Result<FilePlan, String> {
     let (width, height) = parse_size(request.size.as_deref().unwrap_or("1024x1024"))?;
     let model = request.model.unwrap_or(LocalModel::Chroma);
     if model.video() {
-        return Err(format!("{} makes video only. Use chroma1-hd, qwen-image-2.1, or z-image-turbo.", model.name()));
+        return Err(format!("{} makes video only. Use chroma1-hd, krea2-noct, qwen-image-2.1, or z-image-turbo.", model.name()));
     }
     let seed = match request.seed {
         Some(seed) if seed >= SEED_LIMIT => return Err(format!("The seed {seed} is too large. Use a number from 0 to {}.", SEED_LIMIT - 1)),
@@ -2076,6 +2103,14 @@ mod tests {
         assert_eq!(LocalModel::ZImage.steps("low"), 6);
         assert_eq!(LocalModel::ZImage.steps("medium"), 8);
         assert_eq!(LocalModel::ZImage.steps("high"), 12);
+        assert_eq!(LocalModel::Krea2.steps("low"), 6);
+        assert_eq!(LocalModel::Krea2.steps("medium"), 8);
+        assert_eq!(LocalModel::Krea2.steps("high"), 12);
+        assert_eq!(LocalModel::Krea2.cfg_scale(), 1.0);
+        assert_eq!(LocalModel::Krea2.default_scheduler(), "discrete");
+        assert_eq!(LocalModel::Krea2.encoder_flag(), "--llm");
+        assert!(!LocalModel::Krea2.edits());
+        assert_eq!(LocalModel::Krea2.default_negative_prompt(), "");
     }
 
     #[test]
@@ -2383,6 +2418,8 @@ mod tests {
             ("diffusion_models", "qwen_image_2.1_turbo_int8_convrot.safetensors"),
             ("diffusion_models", "qwen_image_2.1_int8_convrot.safetensors"),
             ("diffusion_models", "KreaNoct_V4_int8_convrot.safetensors"),
+            ("text_encoders", "qwen3vl_4b_fp8_scaled.safetensors"),
+            ("vae", "qwen_image_vae.safetensors"),
             ("diffusion_models", "NoctQ_V4_int8_convrot.safetensors"),
             ("text_encoders", "qwen3vl_8b_bf16.safetensors"),
             ("text_encoders", "qwen3vl_8b_int8_convrot.safetensors"),
@@ -2400,6 +2437,10 @@ mod tests {
         assert_eq!(name(&found.diffusion_model).as_deref(), Some("Chroma1-HD.safetensors"));
         assert_eq!(name(&found.text_encoder).as_deref(), Some("t5xxl_fp16.safetensors"));
         assert_eq!(name(&found.vae).as_deref(), Some("ae.safetensors"));
+        let found = find_models(&root, LocalModel::Krea2);
+        assert_eq!(name(&found.diffusion_model).as_deref(), Some("KreaNoct_V4_int8_convrot.safetensors"));
+        assert_eq!(name(&found.text_encoder).as_deref(), Some("qwen3vl_4b_fp8_scaled.safetensors"));
+        assert_eq!(name(&found.vae).as_deref(), Some("wan_2.1_vae.safetensors"));
         let found = find_models(&root, LocalModel::Qwen);
         assert_eq!(name(&found.diffusion_model).as_deref(), Some("NoctQ_V4_int8_convrot.safetensors"));
         assert_eq!(name(&found.text_encoder).as_deref(), Some("qwen3vl_8b_int8_convrot.safetensors"));

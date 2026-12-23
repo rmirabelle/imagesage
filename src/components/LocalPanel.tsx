@@ -57,6 +57,13 @@ const MODEL_INFO: Record<string, { name: string; use: string; files: Partial<Rec
     files: { diffusionModel: "Chroma1-HD.safetensors", textEncoder: "t5xxl_fp16.safetensors", vae: "ae.safetensors" },
     scheduler: "beta"
   },
+  "krea2-noct": {
+    name: "Krea 2 Noct",
+    use: "Photoreal new images from a prompt",
+    files: { diffusionModel: "KreaNoct_V4_int8_convrot.safetensors", textEncoder: "qwen3vl_4b_fp8_scaled.safetensors", vae: "wan_2.1_vae.safetensors" },
+    scheduler: "discrete",
+    noNegative: true
+  },
   "qwen-image-2.1": {
     name: "Qwen-Image-2.1",
     use: "New images, and Regenerate edits of a layer",
@@ -113,6 +120,7 @@ const SAMPLERS: { id: string; label: string }[] = [
 const SCHEDULERS: { id: string; label: string }[] = [
   { id: "beta", label: "Beta" },
   { id: "simple", label: "Simple" },
+  { id: "discrete", label: "Discrete" },
   { id: "karras", label: "Karras" },
   { id: "sgm_uniform", label: "SGM uniform" },
   { id: "exponential", label: "Exponential" }
@@ -523,8 +531,8 @@ export function LocalPanel({
       </div>
 
       <small className="settings-help">
-        A negative prompt lists what a model should avoid, such as blur and extra fingers; Z-Image-Turbo does not use
-        one. A prompt start goes before
+        A negative prompt lists what a model should avoid, such as blur and extra fingers; Z-Image-Turbo and
+        Krea 2 Noct do not use one. A prompt start goes before
         every new image's prompt; "A photo." makes Chroma1-HD draw photos unless the prompt asks for another style. A
         LoRA is a small add-on file made for one model that changes its style or motion. Each model has a list of
         LoRAs, each with a starting strength. The list does not apply a LoRA by itself: LoRAs in the prompt bar, or in

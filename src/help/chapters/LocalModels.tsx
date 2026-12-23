@@ -62,13 +62,19 @@ export function LocalModels() {
         engine refuses such a file. Use the safetensors file, or a GGUF file made for stable-diffusion.cpp.
       </p>
       <p>
+        <b>Krea 2 Noct</b> creates photoreal new images from a prompt, in a few steps. Like Chroma1-HD, it does not
+        see the existing image. It runs without guidance, so it has no negative prompt. Its text encoder is Qwen3-VL
+        4B.
+      </p>
+      <p>
         <b>Wan 2.2</b> produces short video clips. See <i>Animate a layer</i>.
       </p>
 
       <h2>Quality and size</h2>
       <p>
         For a local model, the quality list in the prompt bar sets the number of steps: 20, 30, or 40 for
-        Chroma1-HD, 16, 25, or 35 for Qwen-Image-2.1, and 6, 8, or 12 for Z-Image-Turbo.
+        Chroma1-HD, 6, 8, or 12 for Krea 2 Noct, 16, 25, or 35 for Qwen-Image-2.1, and 6, 8, or 12 for
+        Z-Image-Turbo.
       </p>
       <p>
         A local model renders at about one megapixel, in the proportions of the image, and Image Sage scales
@@ -121,7 +127,7 @@ export function LocalModels() {
         Each image model has a <b>Sampler</b> and a <b>Scheduler</b>, with the recommended scheduler marked.
         <b>Prompt start</b> is placed
         before the prompt of each new image, and <b>Negative prompt</b> lists what to avoid. Z-Image-Turbo
-        has no negative prompt.
+        and Krea 2 Noct have no negative prompt.
       </p>
       <Tip>
         Changes are saved at once and apply to the next image or video.
